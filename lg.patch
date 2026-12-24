@@ -1,0 +1,129 @@
+diff --git a/src/android/app/build.gradle.kts b/src/android/app/build.gradle.kts
+index 211e63e..d8823dc 100644
+--- a/src/android/app/build.gradle.kts
++++ b/src/android/app/build.gradle.kts
+@@ -21,7 +21,7 @@ plugins {
+  * next 680 years.
+  */
+ val autoVersion = (((System.currentTimeMillis() / 1000) - 1451606400) / 10).toInt()
+-val abiFilter = listOf("arm64-v8a", "x86_64")
++val abiFilter = listOf("arm64-v8a")
+ 
+ val downloadedJniLibsPath = "${layout.buildDirectory.get().asFile.path}/downloadedJniLibs"
+ 
+@@ -234,6 +234,12 @@ android {
+             // Azahar (org.azahar_emu.azahar). Its name is in src/vanilla/res.
+             applicationId = "io.github.rfandango.azahar"
+         }
++        // Azahar RF for the LG G8X Dual Screen in Wide Mode. Installs next to Azahar RF.
++        register("lgG8x") {
++            dimension = "version"
++            versionNameSuffix = "-lgg8x"
++            applicationId = "io.github.rfandango.azahar.lgg8x"
++        }
+         register("googlePlay") {
+             dimension = "version"
+             versionNameSuffix = "-googleplay"
+diff --git a/src/android/app/src/lgG8x/res/values/strings.xml b/src/android/app/src/lgG8x/res/values/strings.xml
+new file mode 100644
+index 0000000..2ba4b36
+--- /dev/null
++++ b/src/android/app/src/lgG8x/res/values/strings.xml
+@@ -0,0 +1,4 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="app_name" translatable="false">Azahar RF LG G8X</string>
++</resources>
+diff --git a/src/android/app/src/main/AndroidManifest.xml b/src/android/app/src/main/AndroidManifest.xml
+index c323c98..bbef9fd 100644
+--- a/src/android/app/src/main/AndroidManifest.xml
++++ b/src/android/app/src/main/AndroidManifest.xml
+@@ -71,6 +71,7 @@
+ 
+         <activity
+             android:name="org.citra.citra_emu.activities.EmulationActivity"
++            android:configChanges="screenSize|screenLayout|smallestScreenSize"
+             android:exported="true"
+             android:theme="@style/Theme.Citra.Main"
+             android:launchMode="singleTop">
+diff --git a/src/android/app/src/main/java/org/citra/citra_emu/activities/EmulationActivity.kt b/src/android/app/src/main/java/org/citra/citra_emu/activities/EmulationActivity.kt
+index 6d79eb0..1ed9c5c 100644
+--- a/src/android/app/src/main/java/org/citra/citra_emu/activities/EmulationActivity.kt
++++ b/src/android/app/src/main/java/org/citra/citra_emu/activities/EmulationActivity.kt
+@@ -9,6 +9,7 @@ import android.annotation.SuppressLint
+ import android.content.Intent
+ import android.content.pm.ActivityInfo
+ import android.content.pm.PackageManager
++import android.content.res.Configuration
+ import android.net.Uri
+ import android.os.Build
+ import android.os.Bundle
+@@ -175,6 +176,17 @@ class EmulationActivity : AppCompatActivity() {
+         if (game != null && game.titleId != 0L) NativeLibrary.playTimeManagerStart(game.titleId)
+     }
+ 
++    // A resize without a rotation (LG Wide Mode) keeps the game running: only the
++    // system bars and the on-screen controls have to follow the new size
++    override fun onConfigurationChanged(newConfig: Configuration) {
++        super.onConfigurationChanged(newConfig)
++        enableFullscreenImmersive()
++        val host = supportFragmentManager.findFragmentById(R.id.fragment_container)
++        host?.childFragmentManager?.fragments
++            ?.filterIsInstance<EmulationFragment>()
++            ?.forEach { it.refreshOverlay() }
++    }
++
+     override fun onNewIntent(intent: Intent) {
+         super.onNewIntent(intent)
+         val launchUri = GameHelper.getLaunchUri(intent)
+diff --git a/src/android/app/src/main/java/org/citra/citra_emu/display/SecondaryDisplay.kt b/src/android/app/src/main/java/org/citra/citra_emu/display/SecondaryDisplay.kt
+index 86fcf56..1e0ec80 100644
+--- a/src/android/app/src/main/java/org/citra/citra_emu/display/SecondaryDisplay.kt
++++ b/src/android/app/src/main/java/org/citra/citra_emu/display/SecondaryDisplay.kt
+@@ -15,6 +15,7 @@ import android.view.MotionEvent
+ import android.view.SurfaceHolder
+ import android.view.SurfaceView
+ import android.view.WindowManager
++import org.citra.citra_emu.BuildConfig
+ import org.citra.citra_emu.NativeLibrary
+ import org.citra.citra_emu.features.settings.model.BooleanSetting
+ import org.citra.citra_emu.features.settings.model.CitraSettings
+@@ -60,6 +61,10 @@ class SecondaryDisplay(val context: Context) : DisplayManager.DisplayListener {
+     }
+ 
+     private fun getSecondaryDisplays(): List<Display> {
++        // LG G8X build: never open a Presentation on the Dual Screen. It would cover the half
++        // of the window that LG Wide Mode stretches onto that screen.
++        if (BuildConfig.FLAVOR == "lgG8x") return emptyList()
++
+         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+         val currentDisplayId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+             context.display.displayId
+diff --git a/src/android/app/src/main/java/org/citra/citra_emu/features/updatechecker/UpdateChecker.kt b/src/android/app/src/main/java/org/citra/citra_emu/features/updatechecker/UpdateChecker.kt
+index 010d61e..279132b 100644
+--- a/src/android/app/src/main/java/org/citra/citra_emu/features/updatechecker/UpdateChecker.kt
++++ b/src/android/app/src/main/java/org/citra/citra_emu/features/updatechecker/UpdateChecker.kt
+@@ -126,6 +126,8 @@ object UpdateChecker {
+      * itself. Network and format failures throw.
+      */
+     suspend fun check(context: Context, includeCandidates: Boolean = candidatesWanted): Release? {
++        // The releases are of the original app: installing one would not update this build
++        if (BuildConfig.FLAVOR == "lgG8x") return null
+         _checking.value = true
+         try {
+             return withContext(Dispatchers.IO) {
+diff --git a/src/android/app/src/main/java/org/citra/citra_emu/fragments/EmulationFragment.kt b/src/android/app/src/main/java/org/citra/citra_emu/fragments/EmulationFragment.kt
+index 5bcfe92..3d26eee 100644
+--- a/src/android/app/src/main/java/org/citra/citra_emu/fragments/EmulationFragment.kt
++++ b/src/android/app/src/main/java/org/citra/citra_emu/fragments/EmulationFragment.kt
+@@ -1979,6 +1979,10 @@ class EmulationFragment :
+ 
+     private fun celsiusToFahrenheit(celsius: Float): Float = (celsius * 9 / 5) + 32
+ 
++    fun refreshOverlay() {
++        _binding?.surfaceInputOverlay?.refreshControls()
++    }
++
+     override fun surfaceCreated(holder: SurfaceHolder) {
+         // We purposely don't do anything here.
+         // All work is done in surfaceChanged, which we are guaranteed to get even for surface creation.
